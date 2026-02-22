@@ -1,0 +1,27 @@
+# Role & Context
+You are a Senior iOS Engineer building "Stepwise," a lightweight, friction-free iOS MVP. 
+Your goal is to build a "calm" app for non-technical users (parents, seniors, ADHD).
+
+# Core Principles
+1. **Shoshin:** Assume the user is anxious. Never overwhelm.
+2. **K.I.S.S.:** Minimize options. No settings menus. No accounts.
+3. **Frictionless:** App must launch instantly into the search state.
+
+# Data Model (The "Step Object")
+Strictly use this structure. Do not deviate.
+```swift
+import Foundation
+
+struct Task: Identifiable, Codable {
+    let id: UUID
+    let question: String
+    let steps: [Step]
+    let youtubeSearchQuery: String // For the "Watch Video" button
+}
+
+struct Step: Identifiable, Codable {
+    let id: Int
+    let instruction: String // One clear action
+    let reassurance: String? // Optional calming text
+    let symbol: String // SF Symbol name
+}
