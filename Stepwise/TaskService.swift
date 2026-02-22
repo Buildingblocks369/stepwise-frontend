@@ -1,38 +1,101 @@
 import Foundation
 
 enum TaskService {
-    /// Fetches a task from Stepwise AI.
-    /// Currently uses mock data. In production, this would call the AI service
-    /// and parse the JSON response using AIResponseModels and StepConverter.
+    /// Set to `true` to skip the real API and use mock data (e.g. for offline testing).
+    static var useMockForTesting = false
+
+    /// Fetches a task from the Stepwise backend via POST to /api/getSteps.
+    /// Parses the JSON response into [Step], builds a Task, and calls completion on the main queue.
     /// - Parameters:
-    ///   - query: User's question
-    ///   - language: Language code ("en" or "hi")
-    /// - Returns: A Task with steps ready for display
-    static func fetchTask(for query: String, language: String = "en") async -> Task {
-        // TODO: Replace with actual AI API call
-        // Example integration:
-        // let aiResponse = try await callStepwiseAI(question: query, language: language)
-        // return StepConverter.convert(aiSteps: aiResponse, question: query, language: language)
-
-        // Mock implementation for V1
-        try? await _Concurrency.Task.sleep(nanoseconds: 1_000_000_000) // 1 second
-
-        let lowercased = query.lowercased()
-        if lowercased.contains("sleep") || lowercased.contains("kids") {
-            return sleepTask
+    ///   - question: User's question
+    ///   - language: User language code (e.g. "en", "hi")
+    ///   - completion: Called with the Task on success, or nil on any failure (network, decode, etc.)
+    static func fetchTaskFromBackend(question: String, language: String, completion: @escaping (Task?) -> Void) {
+        guard let url = URL(string: StepwiseAPI.baseURL + StepwiseAPI.getStepsPath) else {
+            DispatchQueue.main.async { completion(nil) }
+            return
         }
-        return wifiTask
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+
+        let body = GetStepsRequest(userQuestion: question, language: language)
+        let encoder = JSONEncoder()
+        guard let bodyData = try? encoder.encode(body) else {
+            DispatchQueue.main.async { completion(nil) }
+            return
+        }
+        request.httpBody = bodyData
+
+        URLSession.shared.dataTask(with: request) { data, response, _ in
+            guard let data = data,
+                  let http = response as? HTTPURLResponse,
+                  (200 ..< 300).contains(http.statusCode) else {
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
+
+            let aiSteps: [AIStepResponse]
+            let decoder = JSONDecoder()
+            if let wrapped = try? decoder.decode(GetStepsAPIResponse.self, from: data) {
+                aiSteps = wrapped.steps
+            } else if let direct = try? decoder.decode([AIStepResponse].self, from: data) {
+                aiSteps = direct
+            } else {
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
+
+            guard !aiSteps.isEmpty else {
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
+            let limitedSteps = Array(aiSteps.prefix(7))
+            let task = StepConverter.convert(
+                aiSteps: limitedSteps,
+                question: question,
+                language: language
+            )
+            DispatchQueue.main.async { completion(task) }
+        }.resume()
     }
 
-    /// Example: How to parse AI JSON response and convert to Task.
-    /// This demonstrates the integration pattern for when the AI service is connected.
+    /// Fetches mock task for offline/testing use. Call when useMockForTesting is true.
+    /// - Parameters:
+    ///   - question: User's question (used to pick mock content)
+    ///   - completion: Called on main queue with a mock Task after a short delay
+    static func fetchMockTask(question: String, completion: @escaping (Task?) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            Thread.sleep(forTimeInterval: 1.0)
+            let lowercased = question.lowercased()
+            let mock: Task = (lowercased.contains("sleep") || lowercased.contains("kids")) ? sleepTask : wifiTask
+            DispatchQueue.main.async { completion(mock) }
+        }
+    }
+
+    /// Async overload for callers that prefer async/await.
+    static func fetchTask(for query: String, language: String = "en") async -> Task? {
+        if useMockForTesting {
+            return await withCheckedContinuation { continuation in
+                fetchMockTask(question: query) { continuation.resume(returning: $0) }
+            }
+        }
+        return await withCheckedContinuation { continuation in
+            fetchTaskFromBackend(question: query, language: language) { continuation.resume(returning: $0) }
+        }
+    }
+
+    /// Parses AI JSON response and converts to Task (e.g. for tests or custom payloads).
     static func parseAIResponse(_ jsonData: Data, question: String, language: String = "en") throws -> Task {
         let decoder = JSONDecoder()
-        let aiSteps = try decoder.decode([AIStepResponse].self, from: jsonData)
-        
-        // Ensure max 7 steps
+        let aiSteps: [AIStepResponse]
+        if let wrapped = try? decoder.decode(GetStepsAPIResponse.self, from: jsonData) {
+            aiSteps = wrapped.steps
+        } else {
+            aiSteps = try decoder.decode([AIStepResponse].self, from: jsonData)
+        }
         let limitedSteps = Array(aiSteps.prefix(7))
-        
         return StepConverter.convert(
             aiSteps: limitedSteps,
             question: question,

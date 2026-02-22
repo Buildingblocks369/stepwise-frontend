@@ -95,12 +95,27 @@ struct SearchView: View {
         errorMessage = nil
         isLoading = true
 
-        _Concurrency.Task {
-            let result = await TaskService.fetchTask(for: query)
-            await MainActor.run {
-                task = result
-                isLoading = false
+        let userLanguage = Locale.current.language.languageCode?.identifier ?? "en"
+        let question = query.trimmingCharacters(in: .whitespaces)
+
+        if TaskService.useMockForTesting {
+            TaskService.fetchMockTask(question: question) { result in
+                applySearchResult(result)
+            }
+        } else {
+            TaskService.fetchTaskFromBackend(question: question, language: userLanguage) { result in
+                applySearchResult(result)
             }
         }
+    }
+
+    private func applySearchResult(_ result: Task?) {
+        if let result = result {
+            task = result
+            errorMessage = nil
+        } else {
+            errorMessage = "Something went wrong. Try again."
+        }
+        isLoading = false
     }
 }

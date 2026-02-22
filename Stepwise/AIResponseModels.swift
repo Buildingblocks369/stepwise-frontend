@@ -1,5 +1,30 @@
 import Foundation
 
+// MARK: - Backend API
+
+enum StepwiseAPI {
+    static let baseURL = "https://stepwise-backend.vercel.app"
+    static let getStepsPath = "/api/getSteps"
+}
+
+/// Request body for POST /api/getSteps
+struct GetStepsRequest: Encodable {
+    let userQuestion: String
+    let language: String
+
+    enum CodingKeys: String, CodingKey {
+        case userQuestion = "user_question"
+        case language
+    }
+}
+
+/// Response wrapper: backend may return { "steps": [...] } or direct array.
+struct GetStepsAPIResponse: Codable {
+    let steps: [AIStepResponse]
+}
+
+// MARK: - Step model from backend
+
 /// Models matching the Stepwise AI JSON response format.
 struct AIStepResponse: Codable {
     let stepNumber: Int
@@ -22,6 +47,16 @@ struct AIStepResponse: Codable {
         case photo
         case icon
         case none
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        stepNumber = try c.decode(Int.self, forKey: .stepNumber)
+        instruction = try c.decode(String.self, forKey: .instruction)
+        thumbnailType = (try? c.decode(ThumbnailType.self, forKey: .thumbnailType)) ?? .none
+        thumbnailDescription = try c.decodeIfPresent(String.self, forKey: .thumbnailDescription)
+        whyThisStep = (try? c.decode(String.self, forKey: .whyThisStep)) ?? ""
+        commonMistake = try c.decodeIfPresent(String.self, forKey: .commonMistake)
     }
 }
 
